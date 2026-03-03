@@ -100,16 +100,36 @@
 
         <section class="card no-print card-shell action-card">
           <h2>导出 PNG</h2>
-          <p class="hint">支持导出全部点位范围，或按当前地图视图导出。</p>
+          <label>
+            导出规格
+            <select id="exportPreset">
+              <option value="screen">屏幕比例（当前窗口）</option>
+              <option value="a4-portrait">A4 竖版（300DPI）</option>
+              <option value="a4-landscape">A4 横版（300DPI）</option>
+              <option value="a3-portrait">A3 竖版（300DPI）</option>
+              <option value="a3-landscape">A3 横版（300DPI）</option>
+            </select>
+          </label>
+          <p id="exportPresetHint" class="hint">当前：屏幕比例导出。</p>
           <div class="btn-row btn-row-3">
             <button id="fitBtn" type="button">缩放到全部点位</button>
             <button id="savePngBtn" type="button" class="accent">保存为 PNG</button>
             <button id="saveCurrentPngBtn" type="button" class="text-btn">当前视图 PNG</button>
           </div>
         </section>
+
+        <p class="copyright-note no-print">
+          版权所有 © MapToPng · 联系方式：<a href="mailto:14275006@bjtu.edu.cn">14275006@bjtu.edu.cn</a>
+        </p>
       </aside>
 
       <main class="map-stage">
+        <div id="paperFrameOverlay" class="paper-frame-overlay">
+          <div id="paperFrame" class="paper-frame">
+            <div id="paperFrameLabel" class="paper-frame-label"></div>
+            <div id="paperFrameHandle" class="paper-frame-handle"></div>
+          </div>
+        </div>
         <div id="mapTitleOverlay" class="map-title-overlay">
           <div id="mapTitleText" class="map-title-text"></div>
         </div>

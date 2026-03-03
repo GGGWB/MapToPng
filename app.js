@@ -1,6 +1,7 @@
 const STORAGE_KEY = "map-print-markers-v1";
 
-const map = L.map("map", { zoomControl: true }).setView([31.2304, 121.4737], 11);
+const map = L.map("map", { zoomControl: true, preferCanvas: true }).setView([31.2304, 121.4737], 11);
+const boundaryRenderer = L.canvas({ padding: 0.5 });
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 19,
   attribution: "&copy; OpenStreetMap contributors",
@@ -18,6 +19,8 @@ const drawerMask = document.getElementById("drawerMask");
 const fitBtn = document.getElementById("fitBtn");
 const savePngBtn = document.getElementById("savePngBtn");
 const saveCurrentPngBtn = document.getElementById("saveCurrentPngBtn");
+const exportPreset = document.getElementById("exportPreset");
+const exportPresetHint = document.getElementById("exportPresetHint");
 const clearBtn = document.getElementById("clearBtn");
 const searchForm = document.getElementById("searchForm");
 const searchInput = document.getElementById("searchInput");
@@ -34,10 +37,22 @@ const selectedBoundaries = document.getElementById("selectedBoundaries");
 const clearBoundariesBtn = document.getElementById("clearBoundariesBtn");
 const titleInput = document.getElementById("titleInput");
 const mapTitleText = document.getElementById("mapTitleText");
+const paperFrameOverlay = document.getElementById("paperFrameOverlay");
+const paperFrame = document.getElementById("paperFrame");
+const paperFrameLabel = document.getElementById("paperFrameLabel");
+const paperFrameHandle = document.getElementById("paperFrameHandle");
 const STORAGE_META_KEY = "map-print-meta-v1";
 const STORAGE_BOUNDARY_KEY = "map-boundaries-v1";
 const STORAGE_UI_KEY = "map-ui-v1";
+const STORAGE_EXPORT_KEY = "map-export-v1";
 const BOUNDARY_COLORS = ["#e5522e", "#087f8c", "#7c5cff", "#d99800", "#2f855a", "#c13a80"];
+const EXPORT_PRESETS = {
+  screen: null,
+  "a4-portrait": { width: 2480, height: 3508, label: "A4 竖版 300DPI" },
+  "a4-landscape": { width: 3508, height: 2480, label: "A4 横版 300DPI" },
+  "a3-portrait": { width: 3508, height: 4961, label: "A3 竖版 300DPI" },
+  "a3-landscape": { width: 4961, height: 3508, label: "A3 横版 300DPI" },
+};
 
 let points = [];
 let leafletMarkers = [];
@@ -45,6 +60,8 @@ let currentSearchItems = [];
 let boundaries = [];
 let boundaryLayers = [];
 let boundarySearchItems = [];
+let frameRect = null;
+let frameAction = null;
 
 function savePoints() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(points));
@@ -59,10 +76,87 @@ function saveUiState(isMinimalMode) {
   localStorage.setItem(STORAGE_UI_KEY, JSON.stringify({ isMinimalMode }));
 }
 
+function saveExportPreset(value) {
+  localStorage.setItem(STORAGE_EXPORT_KEY, JSON.stringify({ preset: value }));
+}
+
 function applyMinimalMode(isMinimalMode) {
   document.body.classList.toggle("minimal-mode", isMinimalMode);
   minimalModeBtn.textContent = isMinimalMode ? "切换完整模式" : "切换极简模式";
   advancedSettings.open = !isMinimalMode;
+}
+
+function updateExportPresetHint() {
+  const preset = EXPORT_PRESETS[exportPreset.value];
+  if (!preset) {
+    exportPresetHint.textContent = "当前：屏幕比例导出。";
+    paperFrameOverlay.classList.remove("show");
+    return;
+  }
+  exportPresetHint.textContent = `当前：${preset.label}（${preset.width} x ${preset.height}）`;
+  ensurePaperFrame();
+}
+
+function getActivePaperPreset() {
+  return EXPORT_PRESETS[exportPreset.value] || null;
+}
+
+function clampFrameRect(next) {
+  const stageRect = document.querySelector(".map-stage").getBoundingClientRect();
+  const minWidth = 120;
+  const minHeight = 120;
+  const width = Math.min(stageRect.width, Math.max(minWidth, next.width));
+  const height = Math.min(stageRect.height, Math.max(minHeight, next.height));
+  const x = Math.min(Math.max(0, next.x), Math.max(0, stageRect.width - width));
+  const y = Math.min(Math.max(0, next.y), Math.max(0, stageRect.height - height));
+  return { x, y, width, height };
+}
+
+function applyPaperFrameRect() {
+  if (!frameRect) return;
+  paperFrame.style.left = `${frameRect.x}px`;
+  paperFrame.style.top = `${frameRect.y}px`;
+  paperFrame.style.width = `${frameRect.width}px`;
+  paperFrame.style.height = `${frameRect.height}px`;
+}
+
+function initPaperFrameByAspect(aspect) {
+  const stageRect = document.querySelector(".map-stage").getBoundingClientRect();
+  let width = stageRect.width * 0.7;
+  let height = width / aspect;
+  if (height > stageRect.height * 0.78) {
+    height = stageRect.height * 0.78;
+    width = height * aspect;
+  }
+  frameRect = clampFrameRect({
+    x: (stageRect.width - width) / 2,
+    y: (stageRect.height - height) / 2,
+    width,
+    height,
+  });
+  applyPaperFrameRect();
+}
+
+function ensurePaperFrame() {
+  const preset = getActivePaperPreset();
+  if (!preset) {
+    paperFrameOverlay.classList.remove("show");
+    return;
+  }
+  const aspect = preset.width / preset.height;
+  paperFrameOverlay.classList.add("show");
+  paperFrameLabel.textContent = `${preset.label} 选区`;
+  if (!frameRect) {
+    initPaperFrameByAspect(aspect);
+    return;
+  }
+  const currentAspect = frameRect.width / frameRect.height;
+  if (Math.abs(currentAspect - aspect) > 0.02) {
+    initPaperFrameByAspect(aspect);
+    return;
+  }
+  frameRect = clampFrameRect(frameRect);
+  applyPaperFrameRect();
 }
 
 function saveBoundaries() {
@@ -105,11 +199,12 @@ function redrawBoundaries() {
 
   boundaries.forEach((item) => {
     const layer = L.geoJSON(item.geojson, {
+      renderer: boundaryRenderer,
       style: {
         color: item.color,
-        weight: 2,
+        weight: 3,
         fillColor: item.color,
-        fillOpacity: 0.11,
+        fillOpacity: 0.16,
       },
     }).addTo(map);
     layer.bindTooltip(item.name, { sticky: true });
@@ -183,7 +278,11 @@ function setDrawerOpen(open) {
 function fitAll() {
   const bounds = getAllBounds();
   if (!bounds) return;
-  map.fitBounds(bounds, { padding: [30, 30] });
+  map.fitBounds(bounds, {
+    paddingTopLeft: [48, 86],
+    paddingBottomRight: [48, 48],
+    animate: true,
+  });
 }
 
 function getAllBounds() {
@@ -560,6 +659,160 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function drawTitleOnCanvas(canvas, title) {
+  const safeTitle = (title || "").trim();
+  if (!safeTitle) return;
+  const ctx = canvas.getContext("2d");
+  const padX = 28;
+  const padY = 18;
+  const boxX = 34;
+  const boxY = 26;
+  const fontSize = Math.max(30, Math.round(canvas.width * 0.025));
+  ctx.font = `600 ${fontSize}px "Noto Serif SC", "PingFang SC", "Microsoft YaHei", serif`;
+  const maxTextWidth = canvas.width - 180;
+  const textWidth = Math.min(maxTextWidth, ctx.measureText(safeTitle).width);
+  const boxWidth = textWidth + padX * 2;
+  const boxHeight = fontSize + padY * 2;
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.strokeStyle = "rgba(20,24,32,0.22)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  const r = 12;
+  ctx.moveTo(boxX + r, boxY);
+  ctx.lineTo(boxX + boxWidth - r, boxY);
+  ctx.quadraticCurveTo(boxX + boxWidth, boxY, boxX + boxWidth, boxY + r);
+  ctx.lineTo(boxX + boxWidth, boxY + boxHeight - r);
+  ctx.quadraticCurveTo(boxX + boxWidth, boxY + boxHeight, boxX + boxWidth - r, boxY + boxHeight);
+  ctx.lineTo(boxX + r, boxY + boxHeight);
+  ctx.quadraticCurveTo(boxX, boxY + boxHeight, boxX, boxY + boxHeight - r);
+  ctx.lineTo(boxX, boxY + r);
+  ctx.quadraticCurveTo(boxX, boxY, boxX + r, boxY);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = "#1c1f26";
+  ctx.fillText(safeTitle, boxX + padX, boxY + boxHeight - padY);
+}
+
+function applySoftCornerMask(canvas) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const radius = Math.max(8, Math.round(Math.min(w, h) * 0.006));
+  const masked = document.createElement("canvas");
+  masked.width = w;
+  masked.height = h;
+  const mctx = masked.getContext("2d");
+  roundRectPath(mctx, 0, 0, w, h, radius);
+  mctx.clip();
+  mctx.drawImage(canvas, 0, 0);
+  return masked;
+}
+
+function roundRectPath(ctx, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+  ctx.lineTo(x + w, y + h - rr);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+  ctx.lineTo(x + rr, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+  ctx.lineTo(x, y + rr);
+  ctx.quadraticCurveTo(x, y, x + rr, y);
+  ctx.closePath();
+}
+
+function bindPaperFrameInteractions() {
+  function beginAction(type, event) {
+    const preset = getActivePaperPreset();
+    if (!preset || !frameRect) return;
+    event.preventDefault();
+    event.stopPropagation();
+    frameAction = {
+      type,
+      startX: event.clientX,
+      startY: event.clientY,
+      origin: { ...frameRect },
+      aspect: preset.width / preset.height,
+      mapDragEnabled: map.dragging.enabled(),
+    };
+    if (frameAction.mapDragEnabled) map.dragging.disable();
+  }
+
+  paperFrame.addEventListener("pointerdown", (event) => {
+    const target = event.target;
+    if (target === paperFrameHandle) {
+      beginAction("resize", event);
+      return;
+    }
+    beginAction("move", event);
+  });
+
+  window.addEventListener("pointermove", (event) => {
+    if (!frameAction) return;
+    const stageRect = document.querySelector(".map-stage").getBoundingClientRect();
+    if (frameAction.type === "move") {
+      const dx = event.clientX - frameAction.startX;
+      const dy = event.clientY - frameAction.startY;
+      frameRect = clampFrameRect({
+        x: frameAction.origin.x + dx,
+        y: frameAction.origin.y + dy,
+        width: frameAction.origin.width,
+        height: frameAction.origin.height,
+      });
+      applyPaperFrameRect();
+      return;
+    }
+
+    const localX = Math.max(0, Math.min(stageRect.width, event.clientX - stageRect.left));
+    let nextWidth = Math.max(120, localX - frameAction.origin.x);
+    let nextHeight = nextWidth / frameAction.aspect;
+    if (frameAction.origin.y + nextHeight > stageRect.height) {
+      nextHeight = stageRect.height - frameAction.origin.y;
+      nextWidth = nextHeight * frameAction.aspect;
+    }
+    frameRect = clampFrameRect({
+      x: frameAction.origin.x,
+      y: frameAction.origin.y,
+      width: nextWidth,
+      height: nextHeight,
+    });
+    applyPaperFrameRect();
+  });
+
+  window.addEventListener("pointerup", () => {
+    if (!frameAction) return;
+    if (frameAction.mapDragEnabled) map.dragging.enable();
+    frameAction = null;
+  });
+}
+
+async function waitForTilesReady(timeoutMs = 3200, stableMs = 220) {
+  const root = document.getElementById("map");
+  const start = Date.now();
+  let stableStart = 0;
+
+  while (Date.now() - start < timeoutMs) {
+    const tiles = root.querySelectorAll(".leaflet-tile");
+    let ready = tiles.length > 0;
+    for (const tile of tiles) {
+      if (!tile.complete || tile.naturalWidth === 0) {
+        ready = false;
+        break;
+      }
+    }
+
+    if (ready) {
+      if (!stableStart) stableStart = Date.now();
+      if (Date.now() - stableStart >= stableMs) return;
+    } else {
+      stableStart = 0;
+    }
+    await sleep(80);
+  }
+}
+
 async function saveMapAsPng({ fitToAll = true } = {}) {
   try {
     await ensureHtml2Canvas();
@@ -570,41 +823,82 @@ async function saveMapAsPng({ fitToAll = true } = {}) {
 
   const originalCenter = map.getCenter();
   const originalZoom = map.getZoom();
-  document.body.classList.add("capturing");
+  setDrawerOpen(false);
+  const stageElement = document.querySelector(".map-stage");
+  const preset = getActivePaperPreset();
+  const usePaperFrame = Boolean(preset);
+  const titleSnapshot = titleInput.value.trim();
+  const hideTopLeftTitle = usePaperFrame && Boolean(titleSnapshot);
+
+  if (hideTopLeftTitle) {
+    mapTitleText.classList.add("capture-hidden");
+  }
+  redrawBoundaries();
   map.invalidateSize();
-  if (fitToAll && getAllBounds()) {
+  if (!usePaperFrame && fitToAll && getAllBounds()) {
     fitAll();
-    await waitMapMoveEnd();
+    await waitMapMoveEnd(900);
   } else {
     await sleep(180);
   }
 
   map.invalidateSize();
-  if (fitToAll && getAllBounds()) {
+  if (!usePaperFrame && fitToAll && getAllBounds()) {
     fitAll();
-    await waitMapMoveEnd();
+    await waitMapMoveEnd(900);
   } else {
     await sleep(120);
   }
+  await waitForTilesReady();
 
   try {
-    const stageElement = document.querySelector(".map-stage");
+    const stageRect = stageElement.getBoundingClientRect();
+    const frameRectOnScreen = paperFrame.getBoundingClientRect();
+    const dynamicScale =
+      usePaperFrame && frameRect
+        ? Math.max(
+            1,
+            Math.min(5, preset.width / Math.max(1, frameRectOnScreen.width))
+          )
+        : Math.min(window.devicePixelRatio || 2, 2);
     const canvas = await window.html2canvas(stageElement, {
       useCORS: true,
       allowTaint: false,
       backgroundColor: "#ffffff",
-      scale: Math.min(window.devicePixelRatio || 2, 2),
+      ignoreElements: (element) =>
+        element.id === "paperFrameOverlay" || element.id === "drawerMask",
+      scale: dynamicScale,
       logging: false,
     });
+
+    let outputCanvas = canvas;
+    if (usePaperFrame && frameRect) {
+      const sx = Math.max(0, (frameRectOnScreen.left - stageRect.left) * dynamicScale);
+      const sy = Math.max(0, (frameRectOnScreen.top - stageRect.top) * dynamicScale);
+      const sw = Math.max(1, frameRectOnScreen.width * dynamicScale);
+      const sh = Math.max(1, frameRectOnScreen.height * dynamicScale);
+      const cropped = document.createElement("canvas");
+      cropped.width = preset.width;
+      cropped.height = preset.height;
+      const ctx = cropped.getContext("2d");
+      ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, preset.width, preset.height);
+      drawTitleOnCanvas(cropped, titleSnapshot);
+      outputCanvas = cropped;
+    }
+    outputCanvas = applySoftCornerMask(outputCanvas);
+
     const link = document.createElement("a");
     const stamp = new Date().toISOString().slice(0, 19).replaceAll(":", "-");
-    link.download = `map-export-${stamp}.png`;
-    link.href = canvas.toDataURL("image/png");
+    const suffix = usePaperFrame ? exportPreset.value : "screen";
+    link.download = `map-export-${suffix}-${stamp}.png`;
+    link.href = outputCanvas.toDataURL("image/png");
     link.click();
   } catch (err) {
     alert(`保存 PNG 失败：${err.message}`);
   } finally {
-    document.body.classList.remove("capturing");
+    if (hideTopLeftTitle) {
+      mapTitleText.classList.remove("capture-hidden");
+    }
     map.invalidateSize();
     map.setView(originalCenter, originalZoom, { animate: false });
   }
@@ -790,4 +1084,26 @@ minimalModeBtn.addEventListener("click", () => {
   minimalMode = !minimalMode;
   applyMinimalMode(minimalMode);
   saveUiState(minimalMode);
+});
+
+try {
+  const exportState = JSON.parse(localStorage.getItem(STORAGE_EXPORT_KEY) || "{}");
+  if (exportState.preset && EXPORT_PRESETS[exportState.preset] !== undefined) {
+    exportPreset.value = exportState.preset;
+  }
+} catch (_err) {
+  // Ignore malformed export state.
+}
+updateExportPresetHint();
+
+exportPreset.addEventListener("change", () => {
+  updateExportPresetHint();
+  saveExportPreset(exportPreset.value);
+});
+
+bindPaperFrameInteractions();
+
+window.addEventListener("resize", () => {
+  if (!getActivePaperPreset()) return;
+  ensurePaperFrame();
 });
