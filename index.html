@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>地图批量标记与导出 PNG</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;700&family=Outfit:wght@300;400;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin=""
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="background-orb orb-1"></div>
+    <div class="background-orb orb-2"></div>
+    <div class="app-shell">
+      <aside class="panel controls">
+        <div class="brand card-shell">
+          <p class="eyebrow">地图工具</p>
+          <h1>批量标记并导出 PNG</h1>
+          <p>
+            适合店铺选址、活动场地、配送点等场景。点击地图即可新增点位。
+          </p>
+          <button id="minimalModeBtn" type="button" class="text-btn no-print">切换完整模式</button>
+        </div>
+
+        <section class="card no-print card-shell">
+          <h2>题目</h2>
+          <label>
+            地图题目
+            <input id="titleInput" name="title" placeholder="例如：海淀区门店分布图" />
+          </label>
+        </section>
+
+        <details id="advancedSettings" class="advanced-wrap no-print card-shell">
+          <summary>高级设置</summary>
+
+          <section class="card card-shell advanced-section">
+            <h2>地址搜索</h2>
+            <form id="searchForm">
+              <label>
+                地址关键词
+                <input
+                  id="searchInput"
+                  name="q"
+                  placeholder="例如：上海市徐汇区漕溪北路398号"
+                  required
+                />
+              </label>
+              <div class="btn-row">
+                <button id="searchBtn" type="submit">搜索地址</button>
+                <button id="searchClearBtn" type="button" class="text-btn">清空结果</button>
+              </div>
+            </form>
+            <p id="searchStatus" class="hint"></p>
+            <ul id="searchResults" class="search-results"></ul>
+          </section>
+
+          <section class="card card-shell advanced-section">
+            <h2>行政区划范围</h2>
+            <form id="boundaryForm">
+              <label>
+                行政区划关键词
+                <input id="boundaryInput" placeholder="例如：海淀区 北京市" required />
+              </label>
+              <div class="btn-row">
+                <button type="submit">查询范围</button>
+                <button id="clearBoundariesBtn" type="button" class="text-btn">清空范围</button>
+              </div>
+            </form>
+            <p id="boundaryStatus" class="hint"></p>
+            <ul id="boundaryResults" class="search-results"></ul>
+            <ul id="selectedBoundaries" class="selected-boundaries"></ul>
+          </section>
+
+          <section class="card card-shell advanced-section">
+            <h2>批量导入 / 导出</h2>
+            <div class="btn-row">
+              <button id="openImportBtn" type="button">导入 JSON</button>
+              <button id="openExportBtn" type="button">导出 JSON</button>
+            </div>
+          </section>
+
+          <section class="list-panel card card-shell advanced-section">
+            <div class="list-head">
+              <h2>点位清单</h2>
+              <button id="clearBtn" type="button" class="text-btn">清空全部</button>
+            </div>
+            <ol id="markerList"></ol>
+          </section>
+        </details>
+
+        <section class="card no-print card-shell action-card">
+          <h2>导出 PNG</h2>
+          <p class="hint">支持导出全部点位范围，或按当前地图视图导出。</p>
+          <div class="btn-row btn-row-3">
+            <button id="fitBtn" type="button">缩放到全部点位</button>
+            <button id="savePngBtn" type="button" class="accent">保存为 PNG</button>
+            <button id="saveCurrentPngBtn" type="button" class="text-btn">当前视图 PNG</button>
+          </div>
+        </section>
+      </aside>
+
+      <main class="map-stage">
+        <div id="mapTitleOverlay" class="map-title-overlay">
+          <div id="mapTitleText" class="map-title-text"></div>
+        </div>
+        <div id="map"></div>
+      </main>
+    </div>
+    <aside id="bulkDrawer" class="bulk-drawer no-print">
+      <div class="drawer-head">
+        <h2>批量导入 / 导出</h2>
+        <button id="drawerCloseBtn" type="button" class="text-btn">关闭</button>
+      </div>
+      <textarea
+        id="bulkInput"
+        rows="10"
+        placeholder='粘贴 JSON 数组，例如：[{"name":"A点","lat":39.9,"lng":116.4,"note":"入口","address":"上海市..."}]'
+      ></textarea>
+      <div class="btn-row">
+        <button id="importBtn" type="button">执行导入</button>
+        <button id="exportBtn" type="button">写入当前数据</button>
+      </div>
+      <p class="hint">支持字段：name, lat, lng, note, address。</p>
+    </aside>
+    <div id="drawerMask" class="drawer-mask no-print"></div>
+
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+      crossorigin=""
+    ></script>
+    <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>
